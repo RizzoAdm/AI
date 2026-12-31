@@ -23,6 +23,7 @@ Step-by-step guide to reinstall all AI-related services on a fresh Ubuntu setup.
 - [8. Telegram Bot (Hermes Gateway)](#8-telegram-bot-hermes-gateway) — BotFather, secrets in `~/.hermes/.env`, auto-installed `python-telegram-bot`, gateway as a `systemd` user service, `/sethome`, long-message splitting, Crew without `--verbose`, validation, quick guide to using the bot (8.9)
 - [9. Paperclip Agent Manager](#9-paperclip-agent-manager-native-systemd-user-service) — **native** (Node 24 via nvm, managed install, `systemd` user service), why it left Docker, Hermes as CEO via CLI (`hermes_local`), `pc-finish`/`pc-crew` helpers, `AGENTS.md`, logs, updating Paperclip and Node, Docker history (Appendix B)
 - [10. Post-Install Checklist](#10-post-install-checklist) — verification for the base stack and the agents stack
+- [11. Backup & Restore](#11-backup--restore) — daily backup of everything in 0.3, exceptions list, how to check a copy, restore procedure
 - [Pending / To Investigate](#pending--to-investigate) — open items
 - [Project Log](#project-log) — completed items by stage, weekly memory review log
 - [Notes](#notes) — cross-cutting reminders
@@ -113,7 +114,9 @@ By design (see `.gitignore`, Section 0.2), the repo holds no data and no secrets
 - Every `.env` file (Neo4j password, Mem0 server's `POSTGRES_PASSWORD`/`JWT_SECRET`/`ADMIN_API_KEY`, the Crew's `MEM0_API_KEY` in `ai-agents/crewai/.env`, the `TELEGRAM_BOT_TOKEN` in `~/.hermes/.env`) — also keep these values, and the Mem0 server admin login (Section 6.8), in a password manager
 - Optional: Ollama models (`/usr/share/ollama/.ollama/models`, ~110GB) — re-downloadable, just slow
 
-> The backup/restore procedure itself isn't written yet — see Pending.
+- Small folders that the Mem0 library and CrewAI create by themselves, outside the repo: `~/.mem0/` (config, local history), `~/.config/crewai/` (settings) and `~/.local/share/<folder the crew ran from>/` (here `crewai` and `AI`: run data). Not essential, under 1 MB; in the backup just in case.
+
+> All of the above except the Neo4j data and the Ollama models is covered by the daily backup — Section 11.
 
 ### 0.4 No automatic suspend (always-on machine)
 
@@ -426,7 +429,7 @@ Hermes Agent **hard-requires ≥ 64,000 tokens of context**, and (current versio
 | `gemma4:12b` | 262,144 | Fits (8.5 GB @ 64K, 100% GPU) but **failed as orchestrator**: test 1 — tool command failed, then it *invented* the result; test 2 — no tool call at all, returned a blank template with a leaked `<channel|>` token (its native tool-call format not recognized through Ollama `/v1` → Hermes). Fine as a **vision** model. |
 | `gpt-oss:20b` | 131,072 | ✅ **Chosen.** MoE (21B total, ~3.6B active per token → fast), trained for tool use. 12 GB @ 64K, 100% GPU. Correct tool calls, no loop, and it cross-checks tool output instead of blindly repeating it. |
 
-Exception to the "~14B for daily use" rule: `gpt-oss:20b` is justified by its MoE design (small active size) and because it fits fully in VRAM at 64K.
+**Model choice criterion (since 2026-10-10, replaces the old "~14B for daily use" rule):** quality, tool-calling accuracy, hallucination rate, usable context and speed are weighed together; a bigger model can win; practical floor of ~30 tokens/s. `gpt-oss:20b` meets it thanks to its MoE design (small active size) and because it fits fully in VRAM at 64K.
 
 ### 5.2 Create the 64K variants (before the wizard)
 
@@ -556,7 +559,7 @@ Terminal, no venv. After each `hermes chat -q ...`, Hermes stays in interactive 
 
 `hermes update` is safe for this setup — everything we changed lives in `~/.hermes` (`config.yaml`, `.env`, `mem0.json`, `SOUL.md`), which updates preserve; no Hermes code was modified. After every update: `hermes doctor`, `hermes memory status`, and the canary test (6.9), since the plugin's behavior could change. Since stage 13 also run one simple and one crew issue in Paperclip (9.7), because the Paperclip adapter passes CLI flags (`-Q`, `--yolo`, `--source tool`).
 
-Done on 2026-09-30 (build 3714 → 5130, 1,416 commits, config v46 → v49; `compression.threshold_tokens` removed — it held the old default). Backup first, outside the repo (contains secrets; ~850 MB because of sessions/runtime):
+Done on 2026-09-30 (build 3714 → 5130, 1,416 commits, config v46 → v49; `compression.threshold_tokens` removed — it held the old default). Backup first, outside the repo (contains secrets; ~850 MB because of sessions/runtime). Still needed now that the daily backup exists: Section 11 leaves out the programs Hermes downloads (`tools/`, `installs/`), and this archive has them, so it is the fast way back:
 ```
 mkdir -p ~/backups
 tar -czf ~/backups/hermes-pre-update-$(date +%F).tar.gz -C ~ .hermes
@@ -1340,7 +1343,7 @@ Use with care: `/yolo` (skips **all** dangerous-command approvals) and `/approva
 
 ![Paperclip](images/paperclip.png)
 
-Open-source orchestration platform ([paperclipai/paperclip](https://github.com/paperclipai/paperclip)) that manages AI agents like employees in a company — org chart, issues (tasks), comments, budgets, governance. Here it is the **task board for Hermes**: you create an issue, assign it to Hermes, and he does the work (alone or through the personal Crew), posts the answer as a comment and closes the issue. It will also be the base of the future "Get Contractors Now" project (Pending).
+Open-source orchestration platform ([paperclipai/paperclip](https://github.com/paperclipai/paperclip)) that manages AI agents like employees in a company — org chart, issues (tasks), comments, budgets, governance. Here it is the **task board for Hermes**: you create an issue, assign it to Hermes, and he does the work (alone or through the personal Crew), posts the answer as a comment and closes the issue. Other projects can reuse it later, each from its own repository.
 
 > **✅ Status (2026-10-05): native install, running as a `systemd` user service, Hermes integrated as CEO via `hermes_local`, Crew reachable through `pc-crew`.** Validated with issues RIZ-1 → RIZ-10 (9.7). The previous Docker install (2026-09-25 → 2026-10-04) was removed — history in 8.12.
 
@@ -1459,7 +1462,7 @@ Why each setting (read from the adapter code, `@paperclipai/hermes-paperclip-ada
 | `persistSession` | `true` | resumes the Hermes session across wakes of the same issue |
 | `quiet` | `true` | `-Q`: Hermes returns only the answer. Without it, the comment echoed the whole prompt (`Query: You are Hermes…`). Trade-off: the UI transcript no longer shows reasoning/tools — use `agent.log` (9.9) |
 | `role` | `ceo` | the onboarding wizard keeps reappearing until the company has a CEO |
-| `heartbeat.enabled` | `false` | Hermes only wakes when an issue is assigned/commented. Turn it on for GCN (Pending) |
+| `heartbeat.enabled` | `false` | Hermes only wakes when an issue is assigned/commented. Turn it on only for an agent that needs a schedule |
 | `maxConcurrentRuns` | `1` (default was 20) | two `gpt-oss` runs at once would fight for the 16 GB GPU (and with Telegram); extra issues wait in line |
 
 > `agent update` with an `adapterConfig` was sent with the **full** object (all keys above plus the four `instructions*` keys Paperclip added on creation — see `paperclipai agent get $A --json`), because it wasn't verified whether it merges or replaces.
@@ -1662,6 +1665,74 @@ docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' open-webui qdra
 
 ---
 
+## 11. Backup & Restore
+
+> **Status (2026-12-31): running.** First real backup verified on the internal disk and restored from the external one; restore levels 2 and 3 are pending (11.4).
+
+One script makes a consistent copy of everything in Section 0.3, as a single file on a second internal disk. The general file backup (restic, a separate private project) then carries that file to an external disk, encrypted and with older versions, whenever that disk is on. **The stack backup never goes to the cloud.**
+
+```
+stack data ──(services stopped ~1 min)──> temporary copy on the SSD ──checks──> /mnt/hd-dados/Backup_IA/ai-stack.tar
+                                          (deleted at the end)                        └─ restic (separate project) ──> external disk
+```
+
+### 11.1 Files (in `backup/`, tracked)
+
+| File | What it is |
+|---|---|
+| `pre_backup.py` | The backup script. Standard library only: system `python3`, no venv, no `sudo` |
+| `excecoes.txt` | **Exceptions only.** Folders are copied whole; whatever isn't listed here goes in, new files included |
+| `restore.md` | Restore procedure in three levels (Portuguese) |
+| `systemd/` | `ai-stack-backup.service` / `.timer` (user units) |
+
+### 11.2 What the script does
+
+1. Waits its turn: it shares the lock of the general backup jobs, so they never read the disks at the same time. Also waits up to 10 min if a Crew, an interactive Hermes or the Mem0 report is running.
+2. Checks free space, read permissions and unknown containers/volumes (a new service nobody added to the backup becomes a warning).
+3. Stops Paperclip, the Hermes gateway, the Mem0 API and Open WebUI. Postgres and Qdrant stay up to be exported.
+4. Exports Postgres (`pg_dumpall`) and one Qdrant snapshot per collection; copies the folders, the Open WebUI volume and its secret key (which lives in the container, outside the volume).
+5. **Restarts the services, even if something failed** (only the ones that were running before).
+6. With the stack back up: manifests (models, Modelfiles, image digests, package versions, git commits), SQLite integrity checks and a SHA-256 of every file.
+7. Writes one `.tar`, reads it back from the disk to compare, and only then replaces the previous one. A failure keeps the last good copy.
+8. Telegram message only on failure, plus a weekly summary.
+
+Left out on purpose: Ollama models (only the list and Modelfiles), venvs, downloadable programs and caches, and the stopped Neo4j.
+
+> The `.tar` holds secrets and is **not encrypted** (the restic copy is). Never put it in a cloud-synced folder.
+
+### 11.3 Install and use
+
+Terminal, any folder, no venv. `HD` and `DESTINO`, at the top of the script, set the target disk.
+
+```
+python3 ~/Projects/AI/backup/pre_backup.py --simular     # checks only: stops nothing, writes nothing
+python3 ~/Projects/AI/backup/pre_backup.py               # real backup
+python3 ~/Projects/AI/backup/pre_backup.py --verificar /mnt/hd-dados/Backup_IA/ai-stack.tar   # last line: Cópia íntegra
+```
+
+Daily timer (01:30; if the PC was off, about 3 min after it is turned on):
+
+```
+cp ~/Projects/AI/backup/systemd/ai-stack-backup.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now ai-stack-backup.timer
+systemctl --user list-timers ai-stack-backup.timer --no-pager
+journalctl --user -u ai-stack-backup.service -n 40 --no-pager     # log of the last run
+```
+
+First run (2026-12-31): 1.21 GB, services down for 53 s (30 s of that was the Mem0 container stopping), 11 SQLite databases checked, no warnings.
+
+### 11.4 Restore
+
+Full procedure in [`backup/restore.md`](backup/restore.md). Three test levels:
+
+- [x] **Level 1a** — the copy on the internal disk extracts and every file matches (2026-12-31).
+- [x] **Level 1b** — the same, from the external disk through restic, typing the password kept outside this machine (2026-12-31). This was the minimum before updating Hermes.
+- [ ] **Level 2** — Qdrant, Postgres and Open WebUI opened in parallel containers.
+- [ ] **Level 3** — clean VM (or the next real reinstall).
+
+---
+
 ## Pending / To Investigate
 
 **Next stages**
@@ -1670,6 +1741,27 @@ docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' open-webui qdra
 - [ ] **Stage 12.1 (should have been part of stage 12) — Hermes ↔ Google** Calendar, Keep Notes, Docs, Drive etc.: study integration options.
 - [ ] **Push to Telegram for calendar alerts and reminders.** Reminders are **not** memories (decided 2026-10-06, `SOUL.md` 6.9): use the Hermes cron of the gateway (delivers on Telegram) or the future Agenda agent; until then Hermes points to the phone's reminders app.
 - [ ] **"Linktree" of local AI services** — one page linking every locally running AI service with a web UI (Open WebUI, Paperclip, Qdrant dashboard, Mem0 API docs…). Idea still to be matured.
+
+**Security**
+
+- [ ] **Security study + decision on isolating** Ollama and the agents (threat model, prompt injection, network restrictions). Base for `--yolo`, LAN access and the personal-documents RAG.
+
+**Daily use**
+
+- [ ] **Project docs MCP** — a `search_docs` tool so Hermes can query this repo's documentation (RAG over the repo).
+- [ ] **Personal-documents RAG** (contracts, insurance, warranties) — depends on the security study, the embedder decision, encrypted backups and OCR for scanned files.
+- [ ] **Crew progress on Telegram** — send only the name of each step while a crew runs.
+- [ ] **"Humanize text" skill** — reduce AI-sounding output.
+- [ ] **Local image generation** (ComfyUI and models that fit in 16 GB VRAM; GPU contention with Ollama) — priority to be decided.
+
+**Models and studies**
+
+- [ ] **Decide the embedder** (`nomic-embed-text` vs. `qwen3-embedding:0.6b`) before creating any new collection — switching means re-indexing (new Qdrant collection).
+- [ ] **KV cache quantization** — `OLLAMA_FLASH_ATTENTION=1` + `OLLAMA_KV_CACHE_TYPE` `q8_0`/`q4_0` vs. `f16`, A/B with `ai-agents/kvtest/kvtest.py`; prerequisite for Qwen3.8 27B at 64K.
+- [ ] **Model tests** (only if nothing breaks and it is easy to revert): Qwen3.8 27B (Unsloth UD-IQ4_XS / UD-IQ3_S) as orchestrator and as the Crew's Critic; `gemma4:26b` as a second opinion; `devstral-small-2:24b`; `mistral-nemo`; `qwen3-embedding`; reranker `bge-reranker-v2-m3`; `glm-ocr`. Follow Qwen 4 27B and K2-Horizon-MoVA support in Ollama.
+- [ ] **Remove unused models** — `qwen2.5-coder:14b`, `deepseek-r1:14b`, and `qwen3:14b` if Qwen3.8 becomes the Critic.
+- [ ] **Study SkillOpt** (Microsoft) — optimizing agent skill prompts.
+- [ ] **Study Basalt** running locally.
 
 **Hermes Agent**
 
@@ -1682,7 +1774,7 @@ docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' open-webui qdra
 - [ ] **SearXNG instead of DuckDuckGo** for Hermes (and the Crew's `buscar_web`).
 - [ ] **Vision capability auto-detection** in the wizard (5.7) — report upstream only if it persists.
 - [ ] **npm vulnerabilities** in agent-browser / web / ui-tui workspaces — upstream lockfiles; fixed by future `hermes update`s.
-- [ ] **Update Hermes** (709 commits behind on 2026-10-02) — with the 5.11 routine (backup, doctor, memory status, canary) plus a Telegram test and two Paperclip issues.
+- [ ] **Update Hermes** (installed: v0.21.5 build 5130, checked 2026-12-31; latest stable: v1.1.2, 2026-12-28) — the backup it was waiting for is done and restore level 1 passed (11.4). The jump crosses 1.0, so run a fresh backup right before. Use the 5.11 routine (backup, doctor, memory status, canary) plus a Telegram test and two Paperclip issues.
 
 **Memory (Section 6)**
 
@@ -1721,17 +1813,11 @@ docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' open-webui qdra
 - [ ] **Limit Hermes toolsets in Paperclip** (adapter `toolsets`) — not now; maybe in future tests (risk of removing Mem0/terminal tools).
 - [ ] **Paperclip skill in `~/.hermes/skills/`** is visible to the Telegram Hermes too — watch whether it gets used outside Paperclip.
 - [ ] **`pc-crew` is bounded by Hermes's `terminal.timeout` (300 s)** — raise both it and `timeoutSec` if crews get longer.
-- [ ] **The model decides whether to use the crew** (RIZ-6 yes, RIZ-8 no, same request) — fixed for now by the "Decide first" rule; the deterministic fix is option B below.
-
-**Get Contractors Now (future project)**
-
-- [ ] **Separate git repository**, a project fully apart from this one, reusing this infrastructure (with the adjustments and GCN-specific pending items listed here).
-- [ ] **Option B in Paperclip** — the GCN Crew as its own agent (adapter `process` running `pc-crew gcn …` directly — simple now that Paperclip is native), so no LLM decides whether to call it.
-- [ ] **Turn on Paperclip's internal schedule (heartbeats)** for GCN agents once it runs (off for Hermes now).
+- [ ] **The model decides whether to use the crew** (RIZ-6 yes, RIZ-8 no, same request) — fixed for now by the "Decide first" rule; the deterministic fix is option B: run the crew as its own Paperclip agent (adapter `process` running `pc-crew` directly), so no LLM decides whether to call it.
 
 **Infrastructure**
 
-- [ ] **Backup & restore procedure** — write and test it for everything in Section 0.3 before the next Ubuntu wipe. Highest priority for a reinstall guide. (A one-off `~/.hermes` backup exists: `~/backups/hermes-pre-update-2026-09-30.tar.gz`, 853 MB, mode 600. Paperclip already backs up its DB hourly to `~/.paperclip/instances/default/data/backups/` — 9.9 — but that folder is on the same disk.)
+- [ ] **Restore tests** — levels 2 and 3 of Section 11.4 (stage 16). The old one-off `~/backups/hermes-pre-update-2026-09-30.tar.gz` (853 MB) can go only after they pass.
 - [ ] **Remote access (Section 4.5)** — VPN (e.g. Tailscale); not yet configured.
 - [ ] **OpenUI (Weights & Biases) via Docker** — planned, not installed.
 - [ ] **"Coding" agent (remote terminal assistant)** — e.g. Letta Code / App Server. Not yet evaluated.
@@ -1750,6 +1836,11 @@ docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' open-webui qdra
 - [ ] **2.2** says `nomic-embed-text` is required by Mem0 "(Appendix A.3)" — today it's the Mem0 server (6.4).
 
 ## Project Log
+
+**Done in stage 16.1 — Stack backup (2026-12-31)**
+
+- [x] **Daily backup of the stack** — `backup/pre_backup.py` + timer (Section 11): consistent copy, one file on a second internal disk, verified after writing; restic carries it to the external disk. Restore level 1 passed from both disks.
+- [x] **Time zone checked** — `timedatectl` shows America/Edmonton, UTC-6, with the label `CST`. The clock is right; only the label looked wrong.
 
 **Done in stage 15 — Family finance agent (finished 2026-10-23)**
 

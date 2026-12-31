@@ -1,0 +1,36 @@
+# Lista de EXCEÇÕES do backup do stack de IA: só o que fica de FORA.
+# Tudo o que não está aqui entra, inclusive pastas e arquivos novos.
+#
+# Caminhos relativos à sua pasta pessoal (/Projects/AI/... = ~/Projects/AI/...).
+# Barra no começo = só aquele lugar. Sem barra no começo = em qualquer pasta.
+# Linhas /open-webui/... valem dentro do volume do Open WebUI: use só o caminho da
+# pasta, sem curingas (*).
+
+# --- Bancos "ao vivo": já entram pelas exportações (dump e snapshot) ---
+/Projects/AI/ai-agents/mem0-server/postgres-data/
+/Projects/AI/ai-agents/qdrant/storage/
+
+# --- Neo4j: parado e vazio (decisão de 30/12/2026). Se voltar a ser usado, apague a linha ---
+/Projects/AI/ai-agents/mem0/neo4j/
+
+# --- Ambientes Python e Node: recriados na reinstalação (as versões ficam nos manifestos) ---
+venv/
+.venv/
+node_modules/
+__pycache__/
+
+# --- Programas do Hermes: o instalador baixa de novo ---
+/.hermes/tools/
+/.hermes/installs/
+/.hermes/cache/uv/
+
+# --- Programa do Paperclip: `paperclipai install` baixa de novo ---
+/.paperclip/cli/
+
+# --- Modelos auxiliares do Open WebUI: ele baixa de novo sozinho ---
+/open-webui/cache/embedding/
+/open-webui/cache/whisper/
+/open-webui/cache/tiktoken/
+
+# Os modelos do Ollama ficam em /usr/share/ollama, fora das pastas copiadas. Por isso não
+# aparecem aqui: só a lista deles e os Modelfiles entram, nos manifestos.

@@ -1,0 +1,11 @@
+[Unit]
+Description=Backup do stack de IA para o HD interno
+
+[Service]
+Type=oneshot
+# Depois de ligar o PC, dá tempo de o disco montar e de os containers subirem
+ExecStartPre=/bin/sleep 180
+ExecStart=/usr/bin/python3 %h/Projects/AI/backup/pre_backup.py
+# Se for interrompido, avisa só o script e espera ele religar os serviços
+KillMode=mixed
+TimeoutStopSec=300
