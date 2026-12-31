@@ -1,8 +1,8 @@
 # Stack backup
 
 - **Date:** 2026-12-31
-- **Status:** draft
-- **Published:** —
+- **Status:** published
+- **Published:** https://lnkd.in/p/gTCPirPT
 - **Covers:** stage 16.1; README Sections 0.3 and 11
 - **Image:** image.png (source: image.svg)
 
