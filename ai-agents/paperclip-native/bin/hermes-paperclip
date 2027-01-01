@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""hermes-paperclip: start Hermes for a Paperclip run and share the run's context with pc-finish.
+
+Why: since Hermes 1.x every session runs inside the shared gateway, so the PAPERCLIP_* variables that
+Paperclip gives to the `hermes` command no longer reach the commands Hermes runs in its terminal tool.
+This wrapper writes them to a private file in memory (/run/user/<uid>, mode 600, never on disk),
+runs the real `hermes` with the same arguments, and deletes the file when it ends.
+
+Set as `hermesCommand` in the Paperclip agent. One run at a time (maxConcurrentRuns: 1).
+Without a Paperclip run in the environment (e.g. `--version`), it just calls hermes.
+"""
+import json, os, signal, subprocess, sys
+
+HERMES = os.path.expanduser("~/.local/bin/hermes")
+RUN_FILE = f"/run/user/{os.getuid()}/paperclip-hermes-run.json"
+ENV = ("PAPERCLIP_API_URL", "PAPERCLIP_API_KEY", "PAPERCLIP_RUN_ID", "PAPERCLIP_TASK_ID")
+
+def owner_alive():
+    try:
+        with open(RUN_FILE, encoding="utf-8") as f:
+            pid = json.load(f)["pid"]
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return b"hermes-paperclip" in f.read()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+def main():
+    cmd = [HERMES, *sys.argv[1:]]
+    context = {name: os.environ[name] for name in ENV if os.environ.get(name)}
+    if "PAPERCLIP_RUN_ID" not in context:
+        os.execv(HERMES, cmd)
+    if owner_alive():
+        print("error: another Paperclip run is active; set maxConcurrentRuns to 1", file=sys.stderr)
+        return 75
+    try:
+        os.unlink(RUN_FILE)          # left behind by a run that was killed
+    except FileNotFoundError:
+        pass
+    child = None
+    def stop(signum, _frame):
+        if child is not None and child.poll() is None:
+            child.send_signal(signum)
+        else:
+            sys.exit(128 + signum)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    try:
+        fd = os.open(RUN_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"pid": os.getpid(), "env": context}, f)
+        child = subprocess.Popen(cmd)
+        code = child.wait()
+        return code if code >= 0 else 128 - code
+    finally:
+        try:
+            os.unlink(RUN_FILE)
+        except FileNotFoundError:
+            pass
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -7,22 +7,52 @@ Usage (inside a Paperclip run):
   final answer
   EOF
   pc-finish blocked "question for Rizzo"
+
+Two mistakes of the model are refused ("NOT POSTED", exit 3): a shell expression instead of the
+answer, and an answer written by Hermes when the issue asks for the crew (only pc-crew may finish it).
 """
-import json, os, sys, urllib.request, urllib.error
+import json, os, re, sys, urllib.request, urllib.error
 
 ALLOWED = {"done", "blocked"}
 ENV = ("PAPERCLIP_API_URL", "PAPERCLIP_API_KEY", "PAPERCLIP_RUN_ID", "PAPERCLIP_TASK_ID")
+RUN_FILE = f"/run/user/{os.getuid()}/paperclip-hermes-run.json"   # written by hermes-paperclip
+CREW_OUT = "/home/guilherme/Projects/AI/ai-agents/crewai/outputs/"
+SHELL_TEXT = re.compile(r"\$\([^\n]*\)|\$\{?\w+\}?|`[^`\n]*`")     # the whole answer is a command or variable
 USAGE = "usage: pc-finish done|blocked [--file PATH | comment]  (or comment via stdin)"
 
 def fail(msg, code=2):
     print(msg, file=sys.stderr)
     return code
 
+def run_context():
+    """The run's variables: from the environment or, since Hermes 1.x, from the hermes-paperclip file."""
+    if all(os.environ.get(v) for v in ENV):
+        return {v: os.environ[v] for v in ENV}
+    try:
+        with open(RUN_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+        with open(f"/proc/{saved['pid']}/cmdline", "rb") as f:
+            if b"hermes-paperclip" in f.read():      # the run is still active
+                return saved["env"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {v: os.environ[v] for v in ENV if os.environ.get(v)}
+
+def asks_for_crew(url, key):
+    """True if the issue text mentions the crew. If it cannot be read, do not get in the way."""
+    try:
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            issue = json.load(r)
+        return bool(re.search(r"\bcrew\b", f"{issue.get('title')}\n{issue.get('description')}", re.I))
+    except (OSError, ValueError, AttributeError):
+        return False
+
 def main():
     args = sys.argv[1:]
     if not args or args[0] not in ALLOWED:
         return fail(USAGE)
-    status = args[0]
+    status, path = args[0], ""
     if len(args) >= 2 and args[1] == "--file":
         if len(args) != 3:
             return fail(USAGE)
@@ -39,17 +69,26 @@ def main():
         comment = sys.stdin.read().strip()
     if not comment:
         return fail("error: empty comment")
-    missing = [v for v in ENV if not os.environ.get(v)]
+    if not path and SHELL_TEXT.fullmatch(comment):
+        return fail("NOT POSTED: you sent a shell expression, not the answer. Call pc-finish again with the "
+                    "full answer text written out between the EOF lines.", 3)
+    ctx = run_context()
+    missing = [v for v in ENV if not ctx.get(v)]
     if missing:
         return fail("error: missing env: " + ", ".join(missing))
-    api = os.environ["PAPERCLIP_API_URL"].rstrip("/")
+    api = ctx["PAPERCLIP_API_URL"].rstrip("/")
     if not api.endswith("/api"):
         api += "/api"
-    url = f"{api}/issues/{os.environ['PAPERCLIP_TASK_ID']}"
+    url = f"{api}/issues/{ctx['PAPERCLIP_TASK_ID']}"
+    if status == "done" and not os.path.realpath(path or "/").startswith(CREW_OUT) \
+            and asks_for_crew(url, ctx["PAPERCLIP_API_KEY"]):
+        return fail("NOT POSTED: this issue asks for the crew, so your own answer is not accepted. "
+                    "Your next terminal call must be:\n"
+                    f'{os.path.dirname(os.path.abspath(__file__))}/pc-crew pessoal "<the request in the issue>"', 3)
     data = json.dumps({"status": status, "comment": comment}).encode()
     req = urllib.request.Request(url, data=data, method="PATCH", headers={
-        "Authorization": "Bearer " + os.environ["PAPERCLIP_API_KEY"],
-        "X-Paperclip-Run-Id": os.environ["PAPERCLIP_RUN_ID"],
+        "Authorization": "Bearer " + ctx["PAPERCLIP_API_KEY"],
+        "X-Paperclip-Run-Id": ctx["PAPERCLIP_RUN_ID"],
         "Content-Type": "application/json",
     })
     try:

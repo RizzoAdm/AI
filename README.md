@@ -17,7 +17,7 @@ Step-by-step guide to reinstall all AI-related services on a fresh Ubuntu setup.
 - [2. Ollama Installation](#2-ollama-installation) — install, model storage path, model list, global setting `OLLAMA_MAX_LOADED_MODELS=2`, 64K context variants (Modelfiles)
 - [3. Docker Installation](#3-docker-installation) — Docker install, restart policy
 - [4. Open WebUI (Docker)](#4-open-webui-docker) — container, LAN/remote access, users
-- [5. Hermes Agent](#5-hermes-agent-orchestrator-for-the-crewai-team) — official installer, model choice (`gpt-oss:20b`), 64K variants, wizard choices, config fixes, validation tests, updating, troubleshooting, first-install history (Appendix C)
+- [5. Hermes Agent](#5-hermes-agent-orchestrator-for-the-crewai-team) — official installer, model choice (`gpt-oss:20b`), 64K variants, wizard choices, config fixes, validation tests, updating, troubleshooting, first-install history (Appendix C), plugins turned off
 - [6. Shared Memory — Mem0 Server + Qdrant Server](#6-shared-memory--mem0-server-docker--qdrant-server) — Qdrant in Docker, patched Mem0 server (Ollama + Qdrant), Hermes memory provider, auto-sync block, `SOUL.md` memory rules, weekly validation report + timer, per-client API keys (6.8)
 - [7. CrewAI — Personal Crew](#7-crewai--personal-crew-venv-yaml-config-mem0-api-called-by-hermes) — Python 3.12 venv, memory/web tools, `run_crew.py`, YAML config + quick editing guide (7.6), Hermes ↔ Crew integration, troubleshooting
 - [8. Telegram Bot (Hermes Gateway)](#8-telegram-bot-hermes-gateway) — BotFather, secrets in `~/.hermes/.env`, auto-installed `python-telegram-bot`, gateway as a `systemd` user service, `/sethome`, long-message splitting, Crew without `--verbose`, validation, quick guide to using the bot (8.9)
@@ -409,7 +409,7 @@ Not yet configured. Preferred approach when needed: a VPN (e.g. Tailscale) rathe
 
 Autonomous agent framework from Nous Research ([hermes-agent.nousresearch.com](https://hermes-agent.nousresearch.com)), used to orchestrate/delegate work to the CrewAI team (Section 7) — first the personal Crew, later per-project Crews (e.g. "Get Contractors Now"). Fully local via Ollama, same as everything else in this stack.
 
-> **✅ Status (2026-09-27): reinstalled from scratch and validated** — tool calling and vision both working. A first install earlier the same day was fully reverted after validation problems; that history is condensed in Appendix C. Since 2026-10-05 Hermes is also the CEO agent in Paperclip (Section 9).
+> **✅ Status (2026-09-27): reinstalled from scratch and validated** — tool calling and vision both working. A first install earlier the same day was fully reverted after validation problems; that history is condensed in Appendix C. Since 2026-10-05 Hermes is also the CEO agent in Paperclip (Section 9). **Running v1.1.2 (`stable` channel) since 2026-12-31** (5.11).
 
 **Summary of the working setup:**
 
@@ -483,6 +483,9 @@ Turned **off** in the wizard: Image Generation, Text-to-Speech, Computer Use (de
 
 **DuckDuckGo (ddgs)** — free, no API key. SearXNG self-hosted deferred (see Pending).
 
+- **No silent fallback to cloud search** (since 2026-12-31): `web.keyless_fallback` and `web.keyless_rescue` are `false`. With the defaults (`true`), a failed or missing provider sends the query to Exa, Parallel, Firecrawl or Keenable, without a key and without asking. Now, if DuckDuckGo fails, the search returns an error. To undo: `hermes config set web.keyless_fallback true` and `hermes config set web.keyless_rescue true`.
+- **DuckDuckGo only searches.** `web_extract` (open a page and read it) fails with "search-only backend"; Hermes answers from the search snippets. See Pending.
+
 ### 5.7 Vision backend — known wizard bugs
 
 1. The model picker for the Local provider lists only the main text model (e.g. `qwen3:14b`) as "vision-capable", not the real multimodal models. Workaround in the wizard: "Type a custom model id…".
@@ -533,9 +536,9 @@ Expected: `auxiliary task routing resolves: vision→custom@localhost` and `✓ 
 
 ### 5.9 VRAM & model swapping
 
-Hermes (`gpt-oss`, 12 GB) and its vision model (`gemma4`, 8.5 GB) don't fit in 16 GB together. With `OLLAMA_MAX_LOADED_MODELS=2` (Section 2.3), Ollama still refuses to load both big models at once — its memory check makes it swap them instead of spilling to CPU — while letting the small `nomic-embed-text` embedder stay loaded next to `gpt-oss` for memory searches (Section 6). In practice, each `vision_analyze` call costs ~30 s: unload `gpt-oss` → load `gemma4` → analyze → reload `gpt-oss`. Acceptable for occasional use.
+Hermes (`gpt-oss`, 12 GB) and its vision model (`gemma4`, 8.5 GB) don't fit in 16 GB together. With `OLLAMA_MAX_LOADED_MODELS=2` (Section 2.3), Ollama still refuses to load both big models at once — its memory check makes it swap them instead of spilling to CPU — while letting the small `nomic-embed-text` embedder stay loaded next to `gpt-oss` for memory searches (Section 6). Measured on 2026-12-31: **about 1 minute each time a big model is loaded** (1m19s for the first answer, 1m12s for a `vision_analyze` call). A vision call is: unload `gpt-oss` → load `gemma4` → analyze → reload `gpt-oss`. Acceptable for occasional use.
 
-> Ollama also unloads any model idle for 5 minutes (default `keep_alive`), so the first Hermes turn or Mem0 extraction after a pause pays a reload (~20 s measured).
+> Ollama also unloads any model idle for 5 minutes (default `keep_alive`), so the first Hermes turn or Mem0 extraction after a pause pays a reload (about 1 min).
 
 > CrewAI corollary: the Crew uses `Process.sequential` (Section 7.4), so agents never call their models at the same time. When the Critic (`qwen3-14b-32k`, 14 GB) runs, Ollama swaps it with `gpt-oss` the same way (~20–40 s per run).
 
@@ -557,16 +560,32 @@ Terminal, no venv. After each `hermes chat -q ...`, Hermes stays in interactive 
 
 ### 5.11 Updating
 
-`hermes update` is safe for this setup — everything we changed lives in `~/.hermes` (`config.yaml`, `.env`, `mem0.json`, `SOUL.md`), which updates preserve; no Hermes code was modified. After every update: `hermes doctor`, `hermes memory status`, and the canary test (6.9), since the plugin's behavior could change. Since stage 13 also run one simple and one crew issue in Paperclip (9.7), because the Paperclip adapter passes CLI flags (`-Q`, `--yolo`, `--source tool`).
+Settings live in `~/.hermes` (`config.yaml`, `.env`, `mem0.json`, `SOUL.md`) and updates preserve them; no Hermes code was modified. The installation follows the **`stable` channel** (releases) since 2026-12-31; before, it followed every commit of `main`.
 
-Done on 2026-09-30 (build 3714 → 5130, 1,416 commits, config v46 → v49; `compression.threshold_tokens` removed — it held the old default). Backup first, outside the repo (contains secrets; ~850 MB because of sessions/runtime). Still needed now that the daily backup exists: Section 11 leaves out the programs Hermes downloads (`tools/`, `installs/`), and this archive has them, so it is the fast way back:
+**1. Backup first**, outside the repo (contains secrets; 931 MB in the last one). Still needed now that the daily backup exists: Section 11 leaves out the programs Hermes downloads (`tools/`, `installs/`), and this archive has them:
+
 ```
 mkdir -p ~/backups
 tar -czf ~/backups/hermes-pre-update-$(date +%F).tar.gz -C ~ .hermes
 chmod 600 ~/backups/hermes-pre-update-*.tar.gz
 ```
 
-Warnings `socket ignored` / `file changed as we read it` are expected while the gateway runs. The update also installs `cua-driver` (computer use stays off — see Pending) and restarts the gateway; "N commits behind" right afterwards is normal on the `main` channel.
+Warnings `socket ignored` / `file changed as we read it` are expected while the gateway runs.
+
+**2. Update:** `hermes update` (it restarts the gateway).
+
+**3. Check:** `hermes --version`, `hermes doctor`, `hermes memory status`, `hermes plugins list` (an update can install and enable new plugins — 5.14), the canary (6.9), one Telegram message, one crew request, and one simple + one crew issue in Paperclip (9.7).
+
+> **Going back is not just checking out the old code.** An older release can't run on a `state.db` already written by a newer gateway. The way back is the old code **and** the old `~/.hermes` from the archive, so everything Hermes stored after the update is lost. Keep the archive until the new version has proven itself.
+
+**2026-12-31: v0.21.5 (build 5130) → v1.1.2** (config v49 → v61), with `hermes update --set-channel stable && hermes update`. What changed for this stack:
+
+- **Every session now runs inside the gateway** (`hermes-gateway.service`), also the ones started in the terminal or by Paperclip. Environment variables given to the `hermes` command no longer reach the commands it runs. This broke Paperclip; fixed with `hermes-paperclip` (9.6).
+- **The `mem0` plugin left the core.** The update installs it from the plugin catalog (1.3.0, from `mem0ai/mem0`) and asks to prepare its Python dependencies: answer `y`. It reads the same `mem0.json`.
+- **Four plugins came enabled by default** (`google`, `hermes-mobile-app-connector`, `qqbot`, `weixin`): disabled, with everything else not in use (5.14).
+- **Code to go back to:** commit `4768b37`, archive `~/backups/hermes-pre-update-2026-12-31.tar.gz`.
+
+2026-09-30: build 3714 → 5130 (1,416 commits, config v46 → v49; `compression.threshold_tokens` removed — it held the old default). Updates also install `cua-driver` (computer use stays off — see Pending).
 
 ### 5.12 Troubleshooting notes
 
@@ -580,6 +599,32 @@ Warnings `socket ignored` / `file changed as we read it` are expected while the 
 ### 5.13 History — first install (reverted, 2026-09-27)
 
 The first attempt used Hermes-4-14B as the orchestrator and was fully reverted after validation problems: context below the 64K minimum, a tool-call loop and a vision error. Full record and revert commands: [Appendix C](#appendix-c-hermes-agent-history--first-install-reverted-2026-09-27).
+
+### 5.14 Plugins turned off
+
+On 2026-12-31 every plugin not used by this stack was disabled, mainly the ones that send data to outside services (51 in total). Hermes's own telemetry is also off (`enabled` and `send` = `false`).
+
+**In use:** `telegram-platform`, `mem0`, `web-ddgs`, `web-searxng` (enabled, no server yet), `basic`, `session-token`, `default`.
+
+**To turn one back on** (Terminal, any folder; most also need a key or login for the service), e.g. for e-mail:
+
+```
+hermes plugins list                       # exact names
+hermes plugins enable platforms/email
+hermes -p default gateway restart
+```
+
+| To do this | Enable one of |
+|---|---|
+| Generate images in the cloud | `image_gen/`: deepinfra, fal, krea, meta-ai, openai, openai-codex, openrouter, xai |
+| Generate video in the cloud | `video_gen/`: deepinfra, fal, openrouter, xai |
+| Use another search engine, or open web pages | `web/`: brave_free, exa, firecrawl, keenable, openai_native, parallel, perplexity, tavily, xai (not all of them open pages) |
+| Use a cloud browser | `browser/`: browser_use, browserbase, firecrawl |
+| Use another messenger or e-mail | `platforms/`: bluebubbles, buzz, discord, email, google_chat, irc, line, matrix, mattermost, ntfy, photon, raft, signal, simplex, slack, sms, teams, whatsapp, whatsapp_cloud; from the catalog: `qqbot`, `weixin` |
+| Talk to other agents (A2A protocol) | `platforms/a2a` |
+| Log in to the web dashboard with Nous or OIDC | `dashboard_auth/`: nous, self_hosted, drain |
+| Use Gemini models | `google` (catalog) |
+| Use the Hermes phone app, push notifications, phone calendar | `hermes-mobile-app-connector` (catalog) |
 
 ---
 
@@ -750,11 +795,11 @@ curl -s -X DELETE "http://127.0.0.1:8888/memories?user_id=rizzo&agent_id=teste-m
 unset KEY
 ```
 
-Expected: `401` without the key; the add returns `"event": "ADD"` with an extracted English fact (~20 s the first time, including loading `gpt-oss`); search returns it with a score; the last line deletes every test memory at once. API notes: in `/search`, IDs go **inside `filters`** (top-level `user_id` is deprecated); the score is a fused score (semantic + BM25 + entities), higher is better, default threshold 0.1. Check entity linking with `curl -s -X POST http://127.0.0.1:6333/collections/mem0_memories_entities/points/count -H 'Content-Type: application/json' -d '{"exact":true}'` (count > 0).
+Expected: `401` without the key; the add returns `"event": "ADD"` with an extracted English fact (the first time also waits for `gpt-oss` to load, about 1 min); search returns it with a score; the last line deletes every test memory at once. API notes: in `/search`, IDs go **inside `filters`** (top-level `user_id` is deprecated); the score is a fused score (semantic + BM25 + entities), higher is better, default threshold 0.1. Check entity linking with `curl -s -X POST http://127.0.0.1:6333/collections/mem0_memories_entities/points/count -H 'Content-Type: application/json' -d '{"exact":true}'` (count > 0).
 
 ### 6.7 Connect Hermes (memory provider)
 
-The Hermes `mem0` plugin ships installed. **Configure it by files, not by CLI flags:** the documented `hermes memory setup mem0 --mode selfhosted --host ... --api-key ...` does not exist in the installed version (docs are ahead of the release), and on the argument error the CLI **echoes the values passed — including the key**. That happened once here; the key was rotated right away. Never pass secrets as command-line arguments.
+Since Hermes 1.x the `mem0` plugin is **not** part of the core: it comes from the plugin catalog (`hermes plugins install mem0` if `hermes memory status` says it is missing). In self-hosted mode it only talks to our server. **Configure it by files, not by CLI flags:** the documented `hermes memory setup mem0 --mode selfhosted --host ... --api-key ...` does not exist in the installed version (docs are ahead of the release), and on the argument error the CLI **echoes the values passed — including the key**. That happened once here; the key was rotated right away. Never pass secrets as command-line arguments.
 
 > **Reinstall note:** if `~/.hermes` was restored from a backup (together with the Mem0 server data), everything below is already in place — just run `hermes memory status`. On a fresh install, skip the three `KEY` lines (`KEY=…`, `echo …`, `unset KEY`): Hermes gets its own key in 6.8, right after this; check `hermes memory status` again after that.
 
@@ -776,7 +821,7 @@ hermes config set memory.provider mem0
 hermes memory status          # Provider: mem0, Plugin installed ✓, Status available ✓
 ```
 
-Keys the plugin reads from `mem0.json` (checked in `plugins/memory/mem0/__init__.py`): `mode`, `api_key`, `host`, `user_id` (default `hermes-user` — must be changed to `rizzo` to share with the Crew), `agent_id` (default `hermes`), `rerank`, `sync_max_chars` (default 450). There is **no** switch for the automatic turn sync — hence 10.8.
+Keys the plugin reads from `mem0.json` (checked in the plugin's code): `mode`, `api_key`, `host`, `user_id` (default `hermes-user` — must be changed to `rizzo` to share with the Crew), `agent_id` (default `hermes`), `rerank`, `sync_max_chars` (default 450). There is **no** switch for the automatic turn sync — hence 10.8.
 
 To rotate the key: generate a new one, replace `ADMIN_API_KEY` in `ai-agents/mem0-server/.env`, `docker compose up -d --force-recreate mem0`, replace `MEM0_API_KEY` in `~/.hermes/.env`, then confirm with a search using the Hermes copy of the key (`HTTP 200`).
 
@@ -920,7 +965,7 @@ Monthly, across reports: many false negatives → Hermes saves too little; recon
 ### 6.12 Troubleshooting / learnings
 
 - **`hermes: error: unrecognized arguments: --mode ...`** — see 6.7; if a secret was in the command, rotate it.
-- **Model reload delays:** Ollama unloads idle models after 5 min; the first add/turn after a pause pays the load (~20 s).
+- **Model reload delays:** Ollama unloads idle models after 5 min; the first add/turn after a pause pays the load (about 1 min, 5.9).
 - **Similarity scores in search results look low (~0.37):** they are fused scores; what matters is the ranking between memories, not the absolute value.
 - **Embedded Qdrant "already in use"/lock errors:** only affect the legacy Appendix A setup (one process at a time); the Qdrant server has no such limit.
 - **Neo4j empty despite "graph memory":** expected on Mem0 2.x (Appendix A note).
@@ -1304,7 +1349,7 @@ cat ~/Projects/AI/ai-agents/crewai/outputs/pessoal/<folder>/*.md        # pedido
 
 **Save to memory** — say it explicitly for a guaranteed save: "Registre na memória: …", "anota que …", "lembra que …". The reply should end with `Saved to memory: …`; `Memory NOT saved: …` means `mem0_add` failed; no mention of memory means nothing was saved (rule changed 2026-10-05, 6.9). Confirm on the server when it matters (8.8).
 
-**Useful bot commands** (from `/help`, Hermes v0.21.5 build 5130 — the full list is longer):
+**Useful bot commands** (from `/help`, Hermes v0.21.5 build 5130, not rechecked on v1.1.2 — the full list is longer):
 
 | Command | What it does |
 |---|---|
@@ -1345,12 +1390,12 @@ Use with care: `/yolo` (skips **all** dangerous-command approvals) and `/approva
 
 Open-source orchestration platform ([paperclipai/paperclip](https://github.com/paperclipai/paperclip)) that manages AI agents like employees in a company — org chart, issues (tasks), comments, budgets, governance. Here it is the **task board for Hermes**: you create an issue, assign it to Hermes, and he does the work (alone or through the personal Crew), posts the answer as a comment and closes the issue. Other projects can reuse it later, each from its own repository.
 
-> **✅ Status (2026-10-05): native install, running as a `systemd` user service, Hermes integrated as CEO via `hermes_local`, Crew reachable through `pc-crew`.** Validated with issues RIZ-1 → RIZ-10 (9.7). The previous Docker install (2026-09-25 → 2026-10-04) was removed — history in 8.12.
+> **✅ Status (2026-10-05): native install, running as a `systemd` user service, Hermes integrated as CEO via `hermes_local`, Crew reachable through `pc-crew`.** Validated with issues RIZ-1 → RIZ-10 (9.7), and again on Hermes v1.1.2 on 2027-01-01, after a fix (`hermes-paperclip`, 9.6). The previous Docker install (2026-09-25 → 2026-10-04) was removed — history in 8.12.
 
 ```
 You (browser, http://localhost:3100) ──> Paperclip server (Node 24, paperclipai.service, 127.0.0.1:3100, embedded Postgres)
                                             │  issue assigned to Hermes → heartbeat run (adapter hermes_local)
-                                            └─> hermes chat -q "<AGENTS.md + Paperclip wake prompt>" -m gpt-oss:20b-64k -Q --yolo --source tool
+                                            └─> hermes-paperclip → hermes chat -q "<AGENTS.md + Paperclip wake prompt>" -m gpt-oss:20b-64k -Q --yolo --source tool
                                                   ├─ simple task → answers itself → pc-finish done   (comment + status via Paperclip API)
                                                   └─ "use a crew pessoal" → pc-crew pessoal "<request>"
                                                         └─ run_crew.py → outputs/pessoal/<folder>/4_final.md → pc-finish done --file …
@@ -1436,7 +1481,7 @@ paperclipai agent create \
     "title": "Orquestrador pessoal",
     "adapterType": "hermes_local",
     "adapterConfig": {
-      "hermesCommand": "/home/guilherme/.local/bin/hermes",
+      "hermesCommand": "/home/guilherme/Projects/AI/ai-agents/paperclip-native/bin/hermes-paperclip",
       "model": "gpt-oss:20b-64k",
       "provider": "auto",
       "timeoutSec": 600,
@@ -1455,7 +1500,7 @@ Why each setting (read from the adapter code, `@paperclipai/hermes-paperclip-ada
 
 | Setting | Value | Why |
 |---|---|---|
-| `hermesCommand` | absolute path | the service doesn't have the terminal's `PATH` |
+| `hermesCommand` | absolute path of `hermes-paperclip` | our wrapper around `hermes` (9.6), needed since Hermes 1.x; absolute because the service doesn't have the terminal's `PATH` |
 | `model` | `gpt-oss:20b-64k` | the adapter **always** passes `-m`; its default is `"auto"`, so the model is set explicitly. **If the orchestrator changes in `~/.hermes/config.yaml`, change it here too** |
 | `provider` | `auto` | when set, the adapter skips reading `config.yaml`; `auto` = no `--provider` flag, Hermes uses its own `ollama-local` |
 | `timeoutSec` | `600` | whole run; must stay above Hermes's `terminal.timeout` (300 s, 7.5) |
@@ -1463,7 +1508,7 @@ Why each setting (read from the adapter code, `@paperclipai/hermes-paperclip-ada
 | `quiet` | `true` | `-Q`: Hermes returns only the answer. Without it, the comment echoed the whole prompt (`Query: You are Hermes…`). Trade-off: the UI transcript no longer shows reasoning/tools — use `agent.log` (9.9) |
 | `role` | `ceo` | the onboarding wizard keeps reappearing until the company has a CEO |
 | `heartbeat.enabled` | `false` | Hermes only wakes when an issue is assigned/commented. Turn it on only for an agent that needs a schedule |
-| `maxConcurrentRuns` | `1` (default was 20) | two `gpt-oss` runs at once would fight for the 16 GB GPU (and with Telegram); extra issues wait in line |
+| `maxConcurrentRuns` | `1` (default was 20) | two `gpt-oss` runs at once would fight for the 16 GB GPU (and with Telegram); extra issues wait in line. `hermes-paperclip` also depends on it: it refuses a second run |
 
 > `agent update` with an `adapterConfig` was sent with the **full** object (all keys above plus the four `instructions*` keys Paperclip added on creation — see `paperclipai agent get $A --json`), because it wasn't verified whether it merges or replaces.
 
@@ -1480,15 +1525,17 @@ What the adapter always adds to the `hermes` command — know these:
 ai-agents/paperclip-native/
 ├── agents/hermes/AGENTS.md   # Hermes instructions inside Paperclip (source of truth; pushed with the CLI)
 └── bin/
+    ├── hermes-paperclip      # starts Hermes for a run and shares the run's data with pc-finish
     ├── pc-finish             # posts the final comment + sets the issue status (done | blocked)
     └── pc-crew               # runs a Crew, then pc-finish done --file <OUTPUT_DIR>/4_final.md
 ```
 
-Both scripts are Python **standard library only** (system `python3`, no venv).
+The scripts are Python **standard library only** (system `python3`, no venv).
 
 **Why they exist.** Paperclip needs every run to end with a **disposition** (`done`, `blocked`, …); otherwise it marks the issue "Missing issue disposition" and queues a corrective wake (a second run). Its built-in contract tells the agent to `curl` its API with `jq`, headers and JSON — too much for `gpt-oss:20b`, which kept calling tools wrongly (RIZ-1: 23 tool calls in 1 min, never closed the issue). The scripts reduce closing to **one plain terminal call**:
 
-- **`pc-finish done|blocked [comment | --file PATH]`** (comment via heredoc/stdin, inline text, or a file). Reads `PAPERCLIP_API_URL`, `PAPERCLIP_API_KEY`, `PAPERCLIP_RUN_ID`, `PAPERCLIP_TASK_ID` (injected by Paperclip in every run) and sends `PATCH /api/issues/<id>` with `{status, comment}`. The key is never printed nor passed as an argument. With `--file`, appends `Arquivos: <folder of the file>` after a blank line. Prints `OK: issue set to done (HTTP 200)` or a clear error. Outside a Paperclip run it stops with `error: missing env: …` (that's the quick self-test).
+- **`hermes-paperclip`** (since 2027-01-01) is what Paperclip calls instead of `hermes`. Since Hermes 1.x the commands run inside the gateway, so they don't see the variables Paperclip gives to each run. The wrapper writes the four `PAPERCLIP_*` variables to `/run/user/<uid>/paperclip-hermes-run.json` (in memory, mode 600), runs `hermes` with the same arguments and deletes the file at the end. Hermes's own `terminal.client_env_passthrough` doesn't solve it: it blocks names containing `KEY`.
+- **`pc-finish done|blocked [comment | --file PATH]`** (comment via heredoc/stdin, inline text, or a file). Reads `PAPERCLIP_API_URL`, `PAPERCLIP_API_KEY`, `PAPERCLIP_RUN_ID`, `PAPERCLIP_TASK_ID` (from the environment or, if missing, from the file of the active `hermes-paperclip`) and sends `PATCH /api/issues/<id>` with `{status, comment}`. The key is never printed nor passed as an argument. With `--file`, appends `Arquivos: <folder of the file>` after a blank line. Prints `OK: issue set to done (HTTP 200)` or a clear error. Outside a Paperclip run it stops with `error: missing env: …` (that's the quick self-test). Two model mistakes are refused with `NOT POSTED` and an instruction for Hermes (since 2027-01-01): an answer that is only a shell expression (`$(cat …)`, `$answer`), and a `done` written by Hermes when the issue contains the word "crew" — then only a file from `crewai/outputs/` is accepted. Side effect: an issue that merely *mentions* the crew also requires running it.
 - **`pc-crew <crew> "<request>"`** runs `crewai/venv/bin/python run_crew.py <crew> "<request>"` (output captured, **not** shown to Hermes — keeps its context small), takes the last `OUTPUT_DIR=` line and calls `pc-finish done --file <dir>/4_final.md`. If the crew fails or prints no `OUTPUT_DIR`, it calls `pc-finish blocked` with the last 1,500 characters of the log — the issue never stays without a status. Internal limit 1,500 s, but in practice the run is bounded by Hermes's `terminal.timeout` (300 s).
 
 **`AGENTS.md`** — Paperclip ships a generic engineering contract (PRs, branches, QA, plan documents, `request_confirmation` interactions…) and prepends the agent's instructions file to every run. Ours replaces it (Paperclip **still appends** its own long wake/API guidance after it — ~17–19K tokens per run measured, well inside the 64K window, `truncated = 0`). Main rules (full text in the repo file):
@@ -1496,7 +1543,7 @@ Both scripts are Python **standard library only** (system `python3`, no venv).
 1. **Decide first:** if the issue mentions the crew ("crew", "crew pessoal", "equipe"), the first and only action is `pc-crew`; never write the answer yourself.
 2. Otherwise do the work and finish with `pc-finish done` (heredoc), or `blocked` + a question if information is missing.
 3. **Call** the `terminal` tool (never write the command/JSON in the answer; never `execute_code`), **one command per call** (no `;`, `&&`, variables, `$(…)`, pipes).
-4. Don't `curl` the Paperclip API even if later instructions show examples. After `OK`, stop; on error, report and stop (max one retry).
+4. Don't `curl` the Paperclip API even if later instructions show examples. After `OK`, stop; on `NOT POSTED`, do what the message says; on error, report and stop (max one retry).
 5. **Mem0:** don't save anything in Paperclip tasks unless asked or it's a durable decision/preference; only write "Saved to memory" after a successful `mem0_add`.
 6. No branches, PRs, child issues or new agents unless asked; never paste secrets.
 
@@ -1525,6 +1572,10 @@ New runs pick it up immediately (the run log shows `Loaded agent instructions �
 | RIZ-8 | `Arquivos:` without `---`/backticks | Hermes **skipped the crew** and answered by himself (~10 s) |
 | RIZ-9 | "Decide first" rule at the top of `AGENTS.md` | ✅ crew ran (~70 s), full text + `Arquivos:` line, Done |
 | RIZ-10 | after the switch to the managed install + service | ✅ simple task answered and closed |
+| RIZ-11, RIZ-12 (2026-12-31) | Hermes v1.1.2 | ❌ `missing env: PAPERCLIP_API_URL, …` → Blocked: the run's variables no longer reach the terminal tool |
+| RIZ-13 (2027-01-01) | `hermes-paperclip` + new `pc-finish` | ✅ simple task answered (399) and closed |
+| RIZ-14 | same | ❌ the model's stream was cut, it went on as if the issue didn't mention the crew, and posted a literal `$(cat /tmp/answer.txt)` |
+| Next issue, same request | `NOT POSTED` checks in `pc-finish` + `AGENTS.md` | ✅ crew ran, full text + `Arquivos:` line |
 
 Also seen in the logs: Hermes opens the browser (`browser_exec`, ~1 s) for no reason before most tasks, and sometimes "wanders" (`cd`, `ls -R`, reading an old folder) before calling `pc-crew` — harmless so far, tracked in Pending.
 
@@ -1616,10 +1667,12 @@ paperclipai service status                       # health ok
 - **`status=203/EXEC` / `Unable to locate executable '/home/guilherme/.local/bin/paperclipai'`** after `service install`: no managed install — run `paperclipai install --version <x>` (9.3), then `systemctl --user reset-failed paperclipai.service && paperclipai service start`. After 5 quick failures systemd stops retrying (`Start request repeated too quickly`) until `reset-failed`.
 - **Onboarding wizard reappears on every page / stuck on "Connect a model":** the company has no CEO — create the agent via CLI and set `role: ceo` (9.5).
 - **"Missing issue disposition"** (`successful_run_missing_state`): the run ended without setting a status; Paperclip queues one corrective wake. Usual causes: Hermes wrote the command instead of calling the tool, or chained commands (9.7).
+- **`error: missing env: PAPERCLIP_…` inside a run:** the agent's `hermesCommand` points to `hermes` instead of `hermes-paperclip` (9.5), or the wrapper isn't executable (`chmod 755`).
+- **`another Paperclip run is active` (exit 75):** two runs at once; set `maxConcurrentRuns` to 1 (9.5).
 - **Comment shows the whole prompt (`Query: You are Hermes…`)**: `quiet` is off.
 - **A line vanished from a comment:** a line `Arquivos: \`/home/…\`` placed right after a `---` separator was dropped when stored (RIZ-6). Plain lines with absolute paths survive (RIZ-7) — `pc-finish` now writes the plain form. Check stored text with the API script (9.9), not the UI.
 - **`error parsing tool call … invalid character ']'` (HTTP 500 from Ollama) in `errors.log`:** `gpt-oss` produced a malformed tool call; Hermes retries. Occasional.
-- **`Response truncated — server ended the stream without finish_reason`**: seen once (RIZ-1). Ollama logs showed `truncated = 0` and ~18K/65K tokens — not a context overflow; a one-off malformed generation.
+- **`Response truncated — server ended the stream without finish_reason`**: seen in RIZ-1 and probably RIZ-14 (Hermes asked the model to continue after a cut stream, and it lost track of the request). Ollama logs showed `truncated = 0` and ~18K/65K tokens — not a context overflow; a malformed generation.
 - **`npm warn install-scripts … not yet covered by allowScripts`** on the npm bootstrap: reinstall with `--allow-scripts=…` (9.3). Without it the embedded Postgres may not start.
 - **Two `paperclipai` binaries:** `which -a paperclipai` should list only `~/.local/bin/paperclipai`; remove any `npm -g` copy (`nvm use 24 && npm uninstall -g paperclipai`).
 
@@ -1773,8 +1826,10 @@ Full procedure in [`backup/restore.md`](backup/restore.md). Three test levels:
 - [ ] **Multiple Hermes profiles** — different agents/models per profile, each with its own Telegram bot; CLI state shared (default). After the current stages.
 - [ ] **SearXNG instead of DuckDuckGo** for Hermes (and the Crew's `buscar_web`).
 - [ ] **Vision capability auto-detection** in the wizard (5.7) — report upstream only if it persists.
-- [ ] **npm vulnerabilities** in agent-browser / web / ui-tui workspaces — upstream lockfiles; fixed by future `hermes update`s.
-- [ ] **Update Hermes** (installed: v0.21.5 build 5130, checked 2026-12-31; latest stable: v1.1.2, 2026-12-28) — the backup it was waiting for is done and restore level 1 passed (11.4). The jump crosses 1.0, so run a fresh backup right before. Use the 5.11 routine (backup, doctor, memory status, canary) plus a Telegram test and two Paperclip issues.
+- [ ] **npm vulnerabilities** in agent-browser / web / ui-tui workspaces — upstream lockfiles; fixed by future `hermes update`s. Still there on v1.1.2 (2026-12-31): 7 in the root, 1 in web, 5 in ui-tui.
+- [ ] **`web_extract` doesn't work with DuckDuckGo** (seen 2027-01-01) — Hermes finds pages but can't open them (5.6). Choose a `web.extract_backend`; most options are cloud services, so check for a local one first.
+- [ ] **Learn Hermes's scheduled tasks (cron)** — not used yet; study with stage 14 (2026-12-31).
+- [ ] **Clean `~/.hermes/cache/uv/`** (1.2 GB) — optional; already left out of the backup.
 
 **Memory (Section 6)**
 
@@ -1791,6 +1846,7 @@ Full procedure in [`backup/restore.md`](backup/restore.md). Three test levels:
 **Personal Crew (Section 7)**
 
 - [ ] **Quality tuning of the prompts** — Telegram test (2026-10-03, Telegram vs. WhatsApp comparison) the Critic let through factual errors: bot chats called end-to-end encrypted "if enabled" (they never are), "no native payments" in the Telegram Bot API (there are), "only quick replies" on WhatsApp (it has interactive buttons/lists), "needs an HTTPS server" (polling needs none), "2 bi bilhões", India listed on both sides; asked for "a few paragraphs", got bullets; `gpt-oss` also produced broken Portuguese in a long answer ("adotei", repeated words). Paperclip tests (2026-10-05) repeated it: "private chats and groups are end-to-end encrypted" (only secret chats are), "e-mail accepts attachments of any size" (servers usually cap ~20–25 MB), and once no "Sources" section. Earlier measured problems: the Critic (`qwen3`) answered in **English** to a Portuguese request; its critique is generic and **missed a contradiction** (To Do "5 collaborators per list" vs. "no strict limits" in the recommendation); the Writer still rejects nothing (`Rejected suggestions: none`); Hermes **dropped the "Rejected suggestions" section** when relaying, despite the "don't shorten" rule; some free-plan numbers looked doubtful (verify facts on official sites).
+- [ ] **"Rejected suggestions" leaks into the final text, and the Critic still lets errors through** (2027-01-01, calendar apps): said Google Calendar has no tasks and that Notion is stored at Atlassian. Same family as the item above.
 - [ ] **Temperature per agent** (question for the tuning session) — yes, each agent has its own `temperature` in `agents.yaml`, even with the same model (7.6); decide the values (e.g. a more creative and a more grounded agent) and test.
 - [ ] **Next agents:** Agenda & organization (next — most useful; Finance done in stage 15), then Technical assistant (needs care: command access). Also to explore: Tutor, Home & maintenance, Travel & leisure, Health & routine (organization only).
 - [ ] **Agenda agent model** — not decided yet (to be discussed with the Agenda agent work).
@@ -1813,11 +1869,11 @@ Full procedure in [`backup/restore.md`](backup/restore.md). Three test levels:
 - [ ] **Limit Hermes toolsets in Paperclip** (adapter `toolsets`) — not now; maybe in future tests (risk of removing Mem0/terminal tools).
 - [ ] **Paperclip skill in `~/.hermes/skills/`** is visible to the Telegram Hermes too — watch whether it gets used outside Paperclip.
 - [ ] **`pc-crew` is bounded by Hermes's `terminal.timeout` (300 s)** — raise both it and `timeoutSec` if crews get longer.
-- [ ] **The model decides whether to use the crew** (RIZ-6 yes, RIZ-8 no, same request) — fixed for now by the "Decide first" rule; the deterministic fix is option B: run the crew as its own Paperclip agent (adapter `process` running `pc-crew` directly), so no LLM decides whether to call it.
+- [ ] **The model decides whether to use the crew** (RIZ-6 yes, RIZ-8 no, same request) — it happened again on 2027-01-01 (RIZ-14). Since then `pc-finish` refuses an answer that didn't come from the crew (9.6), which catches the mistake but doesn't prevent it; the deterministic fix is option B: run the crew as its own Paperclip agent (adapter `process` running `pc-crew` directly), so no LLM decides whether to call it.
 
 **Infrastructure**
 
-- [ ] **Restore tests** — levels 2 and 3 of Section 11.4 (stage 16). The old one-off `~/backups/hermes-pre-update-2026-09-30.tar.gz` (853 MB) can go only after they pass.
+- [ ] **Restore tests** — levels 2 and 3 of Section 11.4 (stage 16). The old one-off `~/backups/hermes-pre-update-2026-09-30.tar.gz` (853 MB) can go only after they pass. `hermes-pre-update-2026-12-31.tar.gz` (931 MB) is the only way back to Hermes v0.21.5: keep it until v1.1.2 has proven itself.
 - [ ] **Remote access (Section 4.5)** — VPN (e.g. Tailscale); not yet configured.
 - [ ] **OpenUI (Weights & Biases) via Docker** — planned, not installed.
 - [ ] **"Coding" agent (remote terminal assistant)** — e.g. Letta Code / App Server. Not yet evaluated.
@@ -1836,6 +1892,13 @@ Full procedure in [`backup/restore.md`](backup/restore.md). Three test levels:
 - [ ] **2.2** says `nomic-embed-text` is required by Mem0 "(Appendix A.3)" — today it's the Mem0 server (6.4).
 
 ## Project Log
+
+**Hermes 1.x update (2026-12-31 → 2027-01-01)**
+
+- [x] **Hermes updated** v0.21.5 → v1.1.2, now on the `stable` channel (5.11). Checked: doctor, memory canary, auto-sync block, web search, vision, 64K context, Telegram, crew, Paperclip.
+- [x] **Plugins not in use disabled** and cloud search fallback turned off (5.6, 5.14).
+- [x] **Paperclip repaired** — `hermes-paperclip` wrapper; `pc-finish` refuses two known model mistakes (9.6, 9.7).
+- [x] **First automatic stack backup checked** (2027-01-01): finished without errors, 1.64 GB, services stopped for 62 s.
 
 **Done in stage 16.1 — Stack backup (2026-12-31)**
 

@@ -46,6 +46,8 @@ How to finish when you did NOT use the crew (always the LAST call):
 
 After pc-crew or pc-finish:
 - If it printed "OK", you are done: reply with one short line and stop.
+- If it printed "NOT POSTED", the issue is still open: do exactly what the
+  message says, now.
 - If it printed an error, report the error in one line and stop.
   Never retry more than once.
 
