@@ -1831,6 +1831,14 @@ Full procedure in [`backup/restore.md`](backup/restore.md). Three test levels:
 - [ ] **Learn Hermes's scheduled tasks (cron)** — not used yet; study with stage 14 (2026-12-31).
 - [ ] **Clean `~/.hermes/cache/uv/`** (1.2 GB) — optional; already left out of the backup.
 
+**Claptrap agent (voice + personality)**
+
+Personal use only: no game audio, voice model or game lines in this public repo, and no public demos.
+
+- [ ] **Claptrap voice (TTS)** — local text-to-speech in the voice of Claptrap (*Borderlands*). Start with voice cloning (Qwen3-TTS is the first candidate, not tested yet); fine-tuning only if cloning isn't convincing. Test Portuguese and English: Portuguese if it sounds good, otherwise English. Listen on Telegram first, elsewhere on request (maybe stage 14).
+- [ ] **Claptrap agent** — its own Hermes profile and its own Telegram bot, separate from the main Hermes. Improvises in character (system prompt + example lines) instead of repeating game lines; those are only looked up through RAG, with one English and one Portuguese index. LoRA is optional, for later. Starts with conversation and lookups only, no actions. Prompt and lines go in a separate private repo; audio and voice model stay in a local folder covered by the backup.
+- [ ] **Claptrap, phase 2** — pass requests (calendar, reminders) to the main Hermes and return the answer in character. Only after the agent works well in conversation and Hermes ↔ Google (12.1) is done.
+
 **Memory (Section 6)**
 
 - [ ] **Monthly memory assessment (~2026-11-02)** — compare the weekly review log (6.10).
