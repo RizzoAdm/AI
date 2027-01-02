@@ -7,9 +7,10 @@ Usage (inside a Paperclip run):
   final answer
   EOF
   pc-finish blocked "question for Rizzo"
+  pc-finish done|blocked --file /tmp/pc-answer.md   # answer written with write_file; deleted after posting
 
-Two mistakes of the model are refused ("NOT POSTED", exit 3): a shell expression instead of the
-answer, and an answer written by Hermes when the issue asks for the crew (only pc-crew may finish it).
+Three mistakes of the model are refused ("NOT POSTED", exit 3): a shell expression instead of the
+answer, "blocked" when only the pc-finish call itself was refused, and an answer written by Hermes when the issue asks for the crew (only pc-crew may finish it).
 """
 import json, os, re, sys, urllib.request, urllib.error
 
@@ -17,6 +18,7 @@ ALLOWED = {"done", "blocked"}
 ENV = ("PAPERCLIP_API_URL", "PAPERCLIP_API_KEY", "PAPERCLIP_RUN_ID", "PAPERCLIP_TASK_ID")
 RUN_FILE = f"/run/user/{os.getuid()}/paperclip-hermes-run.json"   # written by hermes-paperclip
 CREW_OUT = "/home/guilherme/Projects/AI/ai-agents/crewai/outputs/"
+ANSWER_FILE = "/tmp/pc-answer.md"     # for answers the command guard refuses in a heredoc (e.g. they quote rm -rf)
 SHELL_TEXT = re.compile(r"\$\([^\n]*\)|\$\{?\w+\}?|`[^`\n]*`")     # the whole answer is a command or variable
 USAGE = "usage: pc-finish done|blocked [--file PATH | comment]  (or comment via stdin)"
 
@@ -48,6 +50,31 @@ def asks_for_crew(url, key):
     except (OSError, ValueError, AttributeError):
         return False
 
+def send(ctx, method, url, body):
+    return urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(body).encode(), method=method, headers={
+        "Authorization": "Bearer " + ctx["PAPERCLIP_API_KEY"],
+        "X-Paperclip-Run-Id": ctx["PAPERCLIP_RUN_ID"],
+        "Content-Type": "application/json",
+    }), timeout=30)
+
+def waiting_card(ctx):
+    """Paperclip only accepts "blocked" with something pending: a card that only a person can answer.
+    "Continue" wakes Hermes again; so does a comment, which also closes the card."""
+    return {
+        "kind": "request_confirmation",
+        "idempotencyKey": f"pc-finish:{ctx['PAPERCLIP_RUN_ID']}",
+        "title": "Hermes precisa de você",
+        "resolverPolicy": "human_only",
+        "continuationPolicy": "wake_assignee_on_accept",
+        "payload": {
+            "version": 1,
+            "prompt": "Leia o último comentário do Hermes. Já resolveu? Ele continua a tarefa daqui.",
+            "acceptLabel": "Já resolvi, pode continuar",
+            "rejectLabel": "Deixar parado",
+            "supersedeOnUserComment": True,
+        },
+    }
+
 def main():
     args = sys.argv[1:]
     if not args or args[0] not in ALLOWED:
@@ -62,7 +89,9 @@ def main():
                 text = f.read().strip()
         except OSError as e:
             return fail(f"error: cannot read file: {e}")
-        comment = f"{text}\n\nArquivos: {os.path.dirname(path)}" if text else ""
+        if text and path != ANSWER_FILE:
+            text += f"\n\nArquivos: {os.path.dirname(path)}"
+        comment = text
     elif len(args) > 1:
         comment = " ".join(args[1:]).strip()
     else:
@@ -72,6 +101,11 @@ def main():
     if not path and SHELL_TEXT.fullmatch(comment):
         return fail("NOT POSTED: you sent a shell expression, not the answer. Call pc-finish again with the "
                     "full answer text written out between the EOF lines.", 3)
+    if status == "blocked" and "pc-finish done" in comment:
+        return fail("NOT POSTED: only your pc-finish call was refused, because the answer quotes a command. Nothing "
+                    f"needs Rizzo. Do 2 calls: 1) write_file {ANSWER_FILE} with ONLY the final answer for the issue (no "
+                    "pc-finish, no EOF, no explanation of the refusal); 2) terminal:\n"
+                    f"{os.path.abspath(__file__)} done --file {ANSWER_FILE}", 3)
     ctx = run_context()
     missing = [v for v in ENV if not ctx.get(v)]
     if missing:
@@ -85,16 +119,14 @@ def main():
         return fail("NOT POSTED: this issue asks for the crew, so your own answer is not accepted. "
                     "Your next terminal call must be:\n"
                     f'{os.path.dirname(os.path.abspath(__file__))}/pc-crew pessoal "<the request in the issue>"', 3)
-    data = json.dumps({"status": status, "comment": comment}).encode()
-    req = urllib.request.Request(url, data=data, method="PATCH", headers={
-        "Authorization": "Bearer " + ctx["PAPERCLIP_API_KEY"],
-        "X-Paperclip-Run-Id": ctx["PAPERCLIP_RUN_ID"],
-        "Content-Type": "application/json",
-    })
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        if status == "blocked":
+            send(ctx, "POST", url + "/interactions", waiting_card(ctx))
+        with send(ctx, "PATCH", url, {"status": status, "comment": comment}) as r:
             print(f"OK: issue set to {status} (HTTP {r.status})")
-            return 0
+        if path == ANSWER_FILE:
+            os.unlink(path)          # a later issue must never post this text again
+        return 0
     except urllib.error.HTTPError as e:
         return fail(f"error: HTTP {e.code}: {e.read().decode(errors='replace')[:500]}", 1)
     except urllib.error.URLError as e:

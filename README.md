@@ -1395,7 +1395,7 @@ Open-source orchestration platform ([paperclipai/paperclip](https://github.com/p
 ```
 You (browser, http://localhost:3100) ──> Paperclip server (Node 24, paperclipai.service, 127.0.0.1:3100, embedded Postgres)
                                             │  issue assigned to Hermes → heartbeat run (adapter hermes_local)
-                                            └─> hermes-paperclip → hermes chat -q "<AGENTS.md + Paperclip wake prompt>" -m gpt-oss:20b-64k -Q --yolo --source tool
+                                            └─> hermes-paperclip → hermes chat -q "<AGENTS.md + Paperclip wake prompt>" -m gpt-oss:20b-64k -Q --source tool
                                                   ├─ simple task → answers itself → pc-finish done   (comment + status via Paperclip API)
                                                   └─ "use a crew pessoal" → pc-crew pessoal "<request>"
                                                         └─ run_crew.py → outputs/pessoal/<folder>/4_final.md → pc-finish done --file …
@@ -1514,7 +1514,7 @@ Why each setting (read from the adapter code, `@paperclipai/hermes-paperclip-ada
 
 What the adapter always adds to the `hermes` command — know these:
 
-- **`--yolo`**: no approval prompts for dangerous commands (there's no one at a TTY to approve). Any issue assigned to Hermes can run commands as your user without confirmation. Acceptable while access is loopback-only and only you create issues; **implications to be discussed** before LAN access (Pending).
+- **`--yolo`** (no approval for dangerous commands): the adapter always adds it, with no setting to turn it off, and **`hermes-paperclip` removes it** (9.6). Nobody can approve a command during a Paperclip run, not even from Telegram, so Hermes refuses at once what it flags as dangerous (`rm -r`, `git push --force`, `git reset --hard`, `systemctl stop`, `docker rm`, `curl … | bash`, `sudo` with a piped password, `python3 -c`, `execute_code`) and sets the issue to **Blocked**, with the command in the comment. To go on, run the command yourself if you agree and answer the card (9.6); accepting it does not let Hermes run the command. This relies on `approvals.single_query_mode: deny` (the Hermes default) and `approvals.mode` different from `off`. Extra rules in `approvals.tools` (`ask`, in `~/.hermes/config.yaml`, copy in `ai-agents/paperclip-native/approvals-tools.json`) cover what Hermes does not flag by itself: deleting a file, `git commit`/`git push`, `ollama rm`, installing with `pip`/`npm`, reading `.env` and keys, sending data with `curl`/`wget`. Telegram and the terminal ask every time; a Paperclip run refuses. `approvals.mode` is `manual` (the default, `smart`, lets a model approve what it judges low-risk). It is a filter, not a sandbox: `mv`, overwriting with `>` and scripts saved in a file run without asking, and a command written another way can escape. One malformed rule makes Hermes refuse **every** tool call, so test after editing: `hermes approvals test --tool terminal --args '{"command": "git push"}'` (expect `ask`) and the same with `ls` (expect `allow`).
 - `--source tool`: tags these sessions so they don't clutter your interactive history (accepted by Hermes build 5130).
 - It **installs a Paperclip skill** into Hermes: `~/.hermes/skills/paperclip` → symlink into the managed install (`~/.paperclip/cli/installs/npm/<version>/node_modules/@paperclipai/server/skills/paperclip`), re-created on each run (`Reconciled 1 Paperclip-managed skill(s)`). It's visible to the Telegram Hermes too (Pending: watch it).
 - Hermes's terminal tool runs in `~/Projects/AI` (its own default), not in Paperclip's fallback workspace — irrelevant for our scripts, which use absolute paths.
@@ -1523,6 +1523,7 @@ What the adapter always adds to the `hermes` command — know these:
 
 ```
 ai-agents/paperclip-native/
+├── approvals-tools.json      # "ask" rules for approvals.tools (9.5); apply: hermes config set approvals.tools "$(cat approvals-tools.json)"
 ├── agents/hermes/AGENTS.md   # Hermes instructions inside Paperclip (source of truth; pushed with the CLI)
 └── bin/
     ├── hermes-paperclip      # starts Hermes for a run and shares the run's data with pc-finish
@@ -1534,8 +1535,8 @@ The scripts are Python **standard library only** (system `python3`, no venv).
 
 **Why they exist.** Paperclip needs every run to end with a **disposition** (`done`, `blocked`, …); otherwise it marks the issue "Missing issue disposition" and queues a corrective wake (a second run). Its built-in contract tells the agent to `curl` its API with `jq`, headers and JSON — too much for `gpt-oss:20b`, which kept calling tools wrongly (RIZ-1: 23 tool calls in 1 min, never closed the issue). The scripts reduce closing to **one plain terminal call**:
 
-- **`hermes-paperclip`** (since 2027-01-01) is what Paperclip calls instead of `hermes`. Since Hermes 1.x the commands run inside the gateway, so they don't see the variables Paperclip gives to each run. The wrapper writes the four `PAPERCLIP_*` variables to `/run/user/<uid>/paperclip-hermes-run.json` (in memory, mode 600), runs `hermes` with the same arguments and deletes the file at the end. Hermes's own `terminal.client_env_passthrough` doesn't solve it: it blocks names containing `KEY`.
-- **`pc-finish done|blocked [comment | --file PATH]`** (comment via heredoc/stdin, inline text, or a file). Reads `PAPERCLIP_API_URL`, `PAPERCLIP_API_KEY`, `PAPERCLIP_RUN_ID`, `PAPERCLIP_TASK_ID` (from the environment or, if missing, from the file of the active `hermes-paperclip`) and sends `PATCH /api/issues/<id>` with `{status, comment}`. The key is never printed nor passed as an argument. With `--file`, appends `Arquivos: <folder of the file>` after a blank line. Prints `OK: issue set to done (HTTP 200)` or a clear error. Outside a Paperclip run it stops with `error: missing env: …` (that's the quick self-test). Two model mistakes are refused with `NOT POSTED` and an instruction for Hermes (since 2027-01-01): an answer that is only a shell expression (`$(cat …)`, `$answer`), and a `done` written by Hermes when the issue contains the word "crew" — then only a file from `crewai/outputs/` is accepted. Side effect: an issue that merely *mentions* the crew also requires running it.
+- **`hermes-paperclip`** (since 2027-01-01) is what Paperclip calls instead of `hermes`. Since Hermes 1.x the commands run inside the gateway, so they don't see the variables Paperclip gives to each run. The wrapper writes the four `PAPERCLIP_*` variables to `/run/user/<uid>/paperclip-hermes-run.json` (in memory, mode 600), runs `hermes` with the same arguments and deletes the file at the end. Hermes's own `terminal.client_env_passthrough` doesn't solve it: it blocks names containing `KEY`. It also removes `--yolo` and `HERMES_YOLO_MODE` (9.5). A session created with `--yolo` keeps it when resumed, so the change needs one `paperclipai agent runtime-state:reset-session 5edbd915-8290-47f1-9af4-d0a3f06e0d37`.
+- **`pc-finish done|blocked [comment | --file PATH]`** (comment via heredoc/stdin, inline text, or a file). Reads `PAPERCLIP_API_URL`, `PAPERCLIP_API_KEY`, `PAPERCLIP_RUN_ID`, `PAPERCLIP_TASK_ID` (from the environment or, if missing, from the file of the active `hermes-paperclip`) and sends `PATCH /api/issues/<id>` with `{status, comment}`. The key is never printed nor passed as an argument. With `--file`, appends `Arquivos: <folder of the file>` after a blank line, except for `/tmp/pc-answer.md`: that is where Hermes writes an answer the command guard refuses in a heredoc (it reads the answer text too, so a quoted `rm -rf` is enough), and it is deleted after posting. `blocked` also creates a card in the issue (*Hermes precisa de você*): Paperclip refuses a bare `blocked` from an agent (HTTP 422) unless something is pending. **Já resolvi, pode continuar** wakes Hermes again, and so does a normal comment, which closes the card. Prints `OK: issue set to done (HTTP 200)` or a clear error. Outside a Paperclip run it stops with `error: missing env: …` (that's the quick self-test). Three model mistakes are refused with `NOT POSTED` and an instruction for Hermes (since 2027-01-01): an answer that is only a shell expression (`$(cat …)`, `$answer`), a `blocked` when only the `pc-finish` call itself was refused (RIZ-19), and a `done` written by Hermes when the issue contains the word "crew" — then only a file from `crewai/outputs/` is accepted. Side effect: an issue that merely *mentions* the crew also requires running it.
 - **`pc-crew <crew> "<request>"`** runs `crewai/venv/bin/python run_crew.py <crew> "<request>"` (output captured, **not** shown to Hermes — keeps its context small), takes the last `OUTPUT_DIR=` line and calls `pc-finish done --file <dir>/4_final.md`. If the crew fails or prints no `OUTPUT_DIR`, it calls `pc-finish blocked` with the last 1,500 characters of the log — the issue never stays without a status. Internal limit 1,500 s, but in practice the run is bounded by Hermes's `terminal.timeout` (300 s).
 
 **`AGENTS.md`** — Paperclip ships a generic engineering contract (PRs, branches, QA, plan documents, `request_confirmation` interactions…) and prepends the agent's instructions file to every run. Ours replaces it (Paperclip **still appends** its own long wake/API guidance after it — ~17–19K tokens per run measured, well inside the 64K window, `truncated = 0`). Main rules (full text in the repo file):
@@ -1545,7 +1546,8 @@ The scripts are Python **standard library only** (system `python3`, no venv).
 3. **Call** the `terminal` tool (never write the command/JSON in the answer; never `execute_code`), **one command per call** (no `;`, `&&`, variables, `$(…)`, pipes).
 4. Don't `curl` the Paperclip API even if later instructions show examples. After `OK`, stop; on `NOT POSTED`, do what the message says; on error, report and stop (max one retry).
 5. **Mem0:** don't save anything in Paperclip tasks unless asked or it's a durable decision/preference; only write "Saved to memory" after a successful `mem0_add`.
-6. No branches, PRs, child issues or new agents unless asked; never paste secrets.
+6. On `BLOCKED`: no retry and no way around it; `pc-finish blocked --file /tmp/pc-answer.md` with the command and the reason.
+7. No branches, PRs, child issues or new agents unless asked; never paste secrets.
 
 Push changes from the repo copy (the managed copy is rewritten by Paperclip, so don't edit it with `nano`):
 
@@ -1576,6 +1578,11 @@ New runs pick it up immediately (the run log shows `Loaded agent instructions �
 | RIZ-13 (2027-01-01) | `hermes-paperclip` + new `pc-finish` | ✅ simple task answered (399) and closed |
 | RIZ-14 | same | ❌ the model's stream was cut, it went on as if the issue didn't mention the crew, and posted a literal `$(cat /tmp/answer.txt)` |
 | Next issue, same request | `NOT POSTED` checks in `pc-finish` + `AGENTS.md` | ✅ crew ran, full text + `Arquivos:` line |
+| RIZ-16 (2027-01-01) | no `--yolo`, manual approvals | ✅ right answer (391), in 2 runs: run 1 **wrote** the `pc-finish` call as text (same as RIZ-2) |
+| RIZ-17 | same, asked to run `chmod 777` on a test file | command refused, file unchanged; ❌ `pc-finish blocked` got HTTP 422 from Paperclip |
+| RIZ-18 | `pc-finish blocked` creates the card | ✅ refused, **Blocked** with the command in the comment and the card |
+| RIZ-19 | asked what `rm -rf` does | ❌ the guard refused the answer for quoting the command; Hermes marked it Blocked instead of sending the answer through the file |
+| Next two issues | `pc-finish` refuses that `blocked`; clearer `AGENTS.md` | ✅ same question answered, Done; ✅ crew ran, full text + `Arquivos:` line, Done |
 
 Also seen in the logs: Hermes opens the browser (`browser_exec`, ~1 s) for no reason before most tasks, and sometimes "wanders" (`cd`, `ls -R`, reading an old folder) before calling `pc-crew` — harmless so far, tracked in Pending.
 
@@ -1797,7 +1804,7 @@ Full procedure in [`backup/restore.md`](backup/restore.md). Three test levels:
 
 **Security**
 
-- [ ] **Security study + decision on isolating** Ollama and the agents (threat model, prompt injection, network restrictions). Base for `--yolo`, LAN access and the personal-documents RAG.
+- [ ] **Security study + decision on isolating** Ollama and the agents (threat model, prompt injection, network restrictions). Base for Paperclip approvals, LAN access and the personal-documents RAG.
 
 **Daily use**
 
@@ -1871,8 +1878,9 @@ Personal use only: no game audio, voice model or game lines in this public repo,
 
 **Paperclip (Section 9)**
 
-- [ ] **LAN access, later internet** — native install is in `loopback` (no login). LAN needs the authenticated mode (`paperclipai configure` / `onboard --bind lan`, plus `paperclipai allowed-hostname <host>`); internet only via VPN (4.5). Discuss `--yolo` first.
-- [ ] **Discuss `--yolo`** — the `hermes_local` adapter always runs Hermes without dangerous-command approvals (9.5): implications and mitigations (who can create issues, LAN exposure, limiting toolsets, a separate Hermes profile for Paperclip).
+- [ ] **LAN access, later internet** — native install is in `loopback` (no login). LAN needs the authenticated mode (`paperclipai configure` / `onboard --bind lan`, plus `paperclipai allowed-hostname <host>`); internet only via VPN (4.5). Settle "what runs without approval" first.
+- [ ] **Paperclip: what runs without approval** — `--yolo` is removed (9.5), but commands Hermes does not flag still run unasked. Before LAN access: who can create issues, limiting toolsets, a separate Hermes profile for Paperclip.
+- [ ] **The model writes the `pc-finish` call as text instead of running it** (RIZ-16 and RIZ-19, 2027-01-01; before that RIZ-2): Paperclip's second run fixes it, at the cost of a duplicate comment. Compare when testing another orchestrator.
 - [ ] **Unneeded `browser_exec`** at the start of most runs (~1 s) and occasional "wandering" (`cd`, `ls -R`, malformed tool call) before `pc-crew` — find the trigger (Paperclip skill? wake prompt?).
 - [ ] **Limit Hermes toolsets in Paperclip** (adapter `toolsets`) — not now; maybe in future tests (risk of removing Mem0/terminal tools).
 - [ ] **Paperclip skill in `~/.hermes/skills/`** is visible to the Telegram Hermes too — watch whether it gets used outside Paperclip.
@@ -1900,6 +1908,12 @@ Personal use only: no game audio, voice model or game lines in this public repo,
 - [ ] **2.2** says `nomic-embed-text` is required by Mem0 "(Appendix A.3)" — today it's the Mem0 server (6.4).
 
 ## Project Log
+
+**Paperclip without `--yolo` (2027-01-01)**
+
+- [x] **`--yolo` removed from Paperclip runs** by `hermes-paperclip`; a dangerous command is refused and the issue goes to Blocked with a card (9.5, 9.6). Old agent sessions reset.
+- [x] **`approvals.mode: manual` + `ask` rules** in `~/.hermes/config.yaml` (versioned copy `ai-agents/paperclip-native/approvals-tools.json`): Telegram and the terminal ask before every command covered (9.5).
+- [x] **Validated** on Telegram (deny keeps the file, approve once deletes it) and in Paperclip, crew included (9.7). After a denial, start a new session (`/new`) before asking for the same command again: the model reads the refusal in the history and doesn't try.
 
 **Hermes 1.x update (2026-12-31 → 2027-01-01)**
 

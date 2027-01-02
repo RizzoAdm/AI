@@ -6,6 +6,9 @@ Paperclip gives to the `hermes` command no longer reach the commands Hermes runs
 This wrapper writes them to a private file in memory (/run/user/<uid>, mode 600, never on disk),
 runs the real `hermes` with the same arguments, and deletes the file when it ends.
 
+It also removes `--yolo`, which the Paperclip adapter always adds: without it, a command that Hermes flags
+as dangerous is refused at once (nobody can approve it during a run) instead of running unapproved.
+
 Set as `hermesCommand` in the Paperclip agent. One run at a time (maxConcurrentRuns: 1).
 Without a Paperclip run in the environment (e.g. `--version`), it just calls hermes.
 """
@@ -14,6 +17,10 @@ import json, os, signal, subprocess, sys
 HERMES = os.path.expanduser("~/.local/bin/hermes")
 RUN_FILE = f"/run/user/{os.getuid()}/paperclip-hermes-run.json"
 ENV = ("PAPERCLIP_API_URL", "PAPERCLIP_API_KEY", "PAPERCLIP_RUN_ID", "PAPERCLIP_TASK_ID")
+
+def without_yolo(args):
+    """The adapter's arguments minus --yolo; the prompt (the value of -q) is never touched."""
+    return [a for i, a in enumerate(args) if a != "--yolo" or (i and args[i - 1] == "-q")]
 
 def owner_alive():
     try:
@@ -25,7 +32,8 @@ def owner_alive():
         return False
 
 def main():
-    cmd = [HERMES, *sys.argv[1:]]
+    cmd = [HERMES, *without_yolo(sys.argv[1:])]
+    os.environ.pop("HERMES_YOLO_MODE", None)     # same effect as --yolo
     context = {name: os.environ[name] for name in ENV if os.environ.get(name)}
     if "PAPERCLIP_RUN_ID" not in context:
         os.execv(HERMES, cmd)

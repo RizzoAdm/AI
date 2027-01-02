@@ -23,6 +23,20 @@ Running commands:
 - ONE command per terminal call. Never chain commands with ; or &&, never
   use shell variables, $(...) or pipes to pass text between commands.
 
+If a command is refused ("BLOCKED"), look at WHICH command it was:
+- It was pc-finish (your answer quotes a command, like rm -rf): the work is
+  done. Use write_file to put ONLY the final answer in /tmp/pc-answer.md and
+  call the terminal with:
+
+  /home/guilherme/Projects/AI/ai-agents/paperclip-native/bin/pc-finish done --file /tmp/pc-answer.md
+
+- It was any other command: nobody can approve it here. Do NOT retry it, do
+  NOT try another command with the same effect, never change Hermes settings.
+  Use write_file to put in /tmp/pc-answer.md the exact command, why it is
+  needed and what you already did, and call the terminal with:
+
+  /home/guilherme/Projects/AI/ai-agents/paperclip-native/bin/pc-finish blocked --file /tmp/pc-answer.md
+
 Personal crew in Paperclip (overrides SOUL.md here):
 - Do NOT call run_crew.py directly. Call the terminal ONCE with:
 
