@@ -232,6 +232,18 @@ def listar_arquivos():
     return itens
 
 
+def ilegivel(caminho):
+    """True se o arquivo existe e não dá para ler. Arquivo que sumiu depois da listagem não é erro:
+    o SQLite cria e apaga os .db-wal e .db-shm sozinho enquanto os serviços estão ligados."""
+    try:
+        with open(caminho, "rb"):
+            return False
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
 def conferir():
     """Tudo o que dá para conferir sem parar nada. Devolve (arquivos, bytes estimados)."""
     if os.geteuid() == 0:
@@ -261,7 +273,7 @@ def conferir():
 
     arquivos = listar_arquivos()
     sem_leitura = [n for _, n in arquivos
-                   if "\\#" not in n and not os.path.islink(HOME / n) and not os.access(HOME / n, os.R_OK)]
+                   if "\\#" not in n and not os.path.islink(HOME / n) and ilegivel(HOME / n)]
     if sem_leitura:
         raise Falha(f"{len(sem_leitura)} arquivo(s) sem permissão de leitura, ex.: {', '.join(sem_leitura[:5])}")
 
